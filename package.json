@@ -1,6 +1,6 @@
 {
   "name": "sagg-muhasebe-app",
-  "version": "0.18.1",
+  "version": "0.19.0",
   "private": true,
   "homepage": ".",
   "description": "SAGG Muhasebe — ön muhasebe ve gelir/gider takip uygulaması",

@@ -1,4 +1,4 @@
-import { numberToWordsTr, computeTotals, vatFromGross } from './utils';
+import { numberToWordsTr, computeTotals, vatFromGross, quoteTotals } from './utils';
 import { cariMovements, accountMovements, productStock, contractorPaid, contractorRemaining } from './finance';
 import { buildZReport, getMissingReportDates, dateKey } from './zreport';
 
@@ -128,4 +128,17 @@ test('getMissingReportDates son rapordan sonraki günleri, dünle sınırlı ola
   expect(missing).not.toContain(dateKey(threeDaysAgo));
   expect(missing[missing.length - 1]).toBe(dateKey(yesterday));
   expect(missing.length).toBe(2); // threeDaysAgo+1 ve threeDaysAgo+2 = 2 gün, dünle biter
+});
+
+test('quoteTotals teklif satırlarına satır bazında KDV ekler', () => {
+  const t = quoteTotals([
+    { amount: 1000, vatRate: 20 },
+    { amount: '500', vatRate: 10 },
+    { amount: 200, vatRate: 0 },
+  ]);
+  expect(t.subTotal).toBe(1700);
+  expect(t.vatTotal).toBeCloseTo(250);
+  expect(t.grandTotal).toBeCloseTo(1950);
+  // KDV alanı olmayan eski teklifler: toplam değişmez
+  expect(quoteTotals([{ amount: 750 }])).toEqual({ subTotal: 750, vatTotal: 0, grandTotal: 750 });
 });

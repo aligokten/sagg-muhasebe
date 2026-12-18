@@ -159,3 +159,14 @@ export const computeTotals = (items) => {
   const grandTotal = subTotal - discountTotal + vatTotal;
   return { subTotal, discountTotal, vatTotal, grandTotal };
 };
+
+// --- Teklif toplamları ---
+export const VAT_RATES = [0, 1, 10, 20];
+
+// Teklif satır ücretleri KDV hariç girilir; KDV satır bazında hesaplanır.
+// Eski tekliflerde vatRate alanı yoktur: 0 sayılır, böylece toplamları değişmez.
+export const quoteTotals = (lines = []) => {
+  const subTotal = sum(lines, (l) => l.amount);
+  const vatTotal = sum(lines, (l) => (Number(l.amount) || 0) * ((Number(l.vatRate) || 0) / 100));
+  return { subTotal, vatTotal, grandTotal: subTotal + vatTotal };
+};

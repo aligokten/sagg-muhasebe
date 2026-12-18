@@ -4,7 +4,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, Trash2, FileText, Eye, Briefcase, DraftingCompass, Edit } from 'lucide-react';
 import { addRecord, updateRecord, deleteRecord, Timestamp } from '../firebase';
-import { formatCurrency, sum, nextDocNumber, todayInput, toInputDate } from '../utils';
+import { formatCurrency, sum, nextDocNumber, todayInput, toInputDate, quoteTotals, VAT_RATES } from '../utils';
 import {
   PageHeader, AddButton, Card, Table, Td, Badge, EmptyState, StatCard,
   ConfirmDialog, Button, Field, Input, Select, ActionMenu,
@@ -18,7 +18,9 @@ const statusMeta = {
   rejected: { label: 'Reddedildi', color: 'red' },
 };
 
-const emptyLine = () => ({ authorId: '', branch: '', description: '', amount: '' });
+const DEFAULT_VAT = 20;
+
+const emptyLine = (vatRate = DEFAULT_VAT) => ({ authorId: '', branch: '', description: '', amount: '', vatRate });
 
 function QuoteForm({ existing, records, customers, authors, subcontracts = [], userId, onClose }) {
   const [form, setForm] = useState(() => existing ? {
@@ -28,7 +30,7 @@ function QuoteForm({ existing, records, customers, authors, subcontracts = [], u
     date: toInputDate(existing.date),
     validUntil: toInputDate(existing.validUntil || existing.date),
     note: existing.note || '',
-    lines: (existing.lines || []).map((l) => ({ authorId: l.authorId || '', branch: l.branch || '', description: l.description || '', amount: l.amount ?? '' })),
+    lines: (existing.lines || []).map((l) => ({ authorId: l.authorId || '', branch: l.branch || '', description: l.description || '', amount: l.amount ?? '', vatRate: Number(l.vatRate) || 0 })),
   } : {
     customerId: '',
     projectName: '',
@@ -52,10 +54,14 @@ function QuoteForm({ existing, records, customers, authors, subcontracts = [], u
       return { ...f, lines };
     });
   };
-  const addLine = () => setForm((f) => ({ ...f, lines: [...f.lines, emptyLine()] }));
+  // Yeni satır, son satırın oranını devralır (tek tek seçmeye gerek kalmasın).
+  const addLine = () => setForm((f) => ({ ...f, lines: [...f.lines, emptyLine(f.lines.length ? f.lines[f.lines.length - 1].vatRate : DEFAULT_VAT)] }));
+  const setAllVat = (rate) => setForm((f) => ({ ...f, lines: f.lines.map((l) => ({ ...l, vatRate: rate })) }));
   const removeLine = (idx) => setForm((f) => ({ ...f, lines: f.lines.filter((_, i) => i !== idx) }));
 
-  const total = useMemo(() => sum(form.lines, (l) => l.amount), [form.lines]);
+  const totals = useMemo(() => quoteTotals(form.lines), [form.lines]);
+  // Tüm satırlar aynı orandaysa üstteki seçici o oranı gösterir, değilse "Karışık".
+  const commonVat = form.lines.length && form.lines.every((l) => Number(l.vatRate) === Number(form.lines[0].vatRate)) ? String(form.lines[0].vatRate) : '';
 
   const submit = async (e) => {
     e.preventDefault();
@@ -66,7 +72,7 @@ function QuoteForm({ existing, records, customers, authors, subcontracts = [], u
       .filter((l) => l.authorId && Number(l.amount) > 0)
       .map((l) => {
         const a = authors.find((x) => x.id === l.authorId);
-        return { authorId: l.authorId, authorName: a?.name || '', branch: l.branch || a?.branch || '', description: l.description || '', amount: Number(l.amount) };
+        return { authorId: l.authorId, authorName: a?.name || '', branch: l.branch || a?.branch || '', description: l.description || '', amount: Number(l.amount), vatRate: Number(l.vatRate) || 0 };
       });
     if (validLines.length === 0) return alert('En az bir müellif satırı ekleyin (müellif + ücret).');
 
@@ -78,7 +84,7 @@ function QuoteForm({ existing, records, customers, authors, subcontracts = [], u
           projectName: form.projectName.trim(),
           date: Timestamp.fromDate(new Date(form.date)),
           validUntil: Timestamp.fromDate(new Date(form.validUntil)),
-          note: form.note, lines: validLines, grandTotal: total,
+          note: form.note, lines: validLines, ...quoteTotals(validLines),
         });
         // Bağlı işi ve müellif atamalarını eşitle (authorId ile eşleştir)
         if (existing.createdProjectId) {
@@ -118,7 +124,7 @@ function QuoteForm({ existing, records, customers, authors, subcontracts = [], u
         projectName: form.projectName.trim(), createdProjectId: projectRef.id,
         date: Timestamp.fromDate(new Date(form.date)),
         validUntil: Timestamp.fromDate(new Date(form.validUntil)),
-        note: form.note, lines: validLines, grandTotal: total, status: 'pending',
+        note: form.note, lines: validLines, ...quoteTotals(validLines), status: 'pending',
       });
       onClose();
     } catch (err) {
@@ -162,25 +168,37 @@ function QuoteForm({ existing, records, customers, authors, subcontracts = [], u
             </div>
 
             <div className="border-t pt-4">
-              <h4 className="font-semibold text-gray-600 mb-3">Müellif Satırları</h4>
+              <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
+                <h4 className="font-semibold text-gray-600">Müellif Satırları</h4>
+                <Field label="KDV Oranı (tüm satırlar)" className="w-48">
+                  <Select value={commonVat} onChange={(e) => e.target.value !== '' && setAllVat(Number(e.target.value))}>
+                    {commonVat === '' && <option value="">Karışık</option>}
+                    {VAT_RATES.map((r) => <option key={r} value={r}>%{r}</option>)}
+                  </Select>
+                </Field>
+              </div>
               <div className="hidden md:grid grid-cols-12 gap-2 text-xs font-medium text-gray-400 uppercase mb-1 px-1">
-                <span className="col-span-4">Müellif</span>
-                <span className="col-span-3">Branş / İş</span>
+                <span className="col-span-3">Müellif</span>
+                <span className="col-span-2">Branş / İş</span>
                 <span className="col-span-3">Açıklama</span>
-                <span className="col-span-2 text-right">Ücret</span>
+                <span className="col-span-2">KDV</span>
+                <span className="col-span-2 text-right">Ücret (KDV hariç)</span>
               </div>
               {form.lines.map((line, idx) => (
                 <div key={idx} className="grid grid-cols-12 gap-2 mb-2 items-center">
-                  <Select className="col-span-12 md:col-span-4" value={line.authorId} onChange={(e) => handleLine(idx, 'authorId', e.target.value)}>
+                  <Select className="col-span-12 md:col-span-3" value={line.authorId} onChange={(e) => handleLine(idx, 'authorId', e.target.value)}>
                     <option value="">Müellif seç</option>
                     {authors.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.branch})</option>)}
                   </Select>
-                  <Select className="col-span-5 md:col-span-3" value={line.branch} onChange={(e) => handleLine(idx, 'branch', e.target.value)}>
+                  <Select className="col-span-5 md:col-span-2" value={line.branch} onChange={(e) => handleLine(idx, 'branch', e.target.value)}>
                     <option value="">Branş</option>
                     {BRANCHES.map((b) => <option key={b}>{b}</option>)}
                   </Select>
                   <Input className="col-span-7 md:col-span-3" placeholder="Açıklama" value={line.description} onChange={(e) => handleLine(idx, 'description', e.target.value)} />
-                  <Input className="col-span-10 md:col-span-2 text-right" type="number" step="0.01" placeholder="Ücret" value={line.amount} onChange={(e) => handleLine(idx, 'amount', e.target.value)} />
+                  <Select className="col-span-4 md:col-span-2" aria-label="KDV oranı" value={line.vatRate} onChange={(e) => handleLine(idx, 'vatRate', Number(e.target.value))}>
+                    {VAT_RATES.map((r) => <option key={r} value={r}>KDV %{r}</option>)}
+                  </Select>
+                  <Input className="col-span-8 md:col-span-2 text-right" type="number" step="0.01" placeholder="Ücret" value={line.amount} onChange={(e) => handleLine(idx, 'amount', e.target.value)} />
                   <button type="button" onClick={() => removeLine(idx)} className="col-span-2 md:col-span-12 md:hidden text-red-500 text-sm">Kaldır</button>
                   <button type="button" onClick={() => removeLine(idx)} className="hidden md:flex col-span-12 justify-end -mt-8 text-red-400 hover:text-red-600"><X size={16} /></button>
                 </div>
@@ -192,8 +210,10 @@ function QuoteForm({ existing, records, customers, authors, subcontracts = [], u
               <Field label="Not / Açıklama">
                 <textarea name="note" value={form.note} onChange={setField} className="p-2 border border-gray-300 rounded-md h-20 outline-none focus:ring-2 focus:ring-orange-500" />
               </Field>
-              <div className="self-end flex justify-between font-bold text-xl text-gray-800 border-t pt-2">
-                <span>Toplam Teklif:</span><span>{formatCurrency(total)}</span>
+              <div className="self-end space-y-1">
+                <div className="flex justify-between text-sm text-gray-600"><span>Ara Toplam:</span><span className="tabular-nums">{formatCurrency(totals.subTotal)}</span></div>
+                <div className="flex justify-between text-sm text-gray-600"><span>KDV:</span><span className="tabular-nums">{formatCurrency(totals.vatTotal)}</span></div>
+                <div className="flex justify-between font-bold text-xl text-gray-800 border-t pt-2"><span>Genel Toplam:</span><span className="tabular-nums">{formatCurrency(totals.grandTotal)}</span></div>
               </div>
             </div>
             <p className="text-xs text-gray-400 mt-3">Kaydedince <b>{form.projectName || 'iş'}</b> adlı iş cariye açılır ve müellifler bu işe sözleşme bedeliyle atanır.</p>
@@ -224,9 +244,11 @@ export default function Quotes({ data, userId }) {
     dueDate: viewing.validUntil,
     items: (viewing.lines || []).map((l) => ({
       description: `${l.branch || ''}${l.description ? ' - ' + l.description : ''}`.trim() || 'Hizmet',
-      quantity: 1, unit: '', unitPrice: l.amount, discount: 0, vatRate: 0,
+      quantity: 1, unit: '', unitPrice: l.amount, discount: 0, vatRate: Number(l.vatRate) || 0,
     })),
-    subTotal: viewing.grandTotal, discountTotal: 0, vatTotal: 0,
+    // Toplamlar satırlardan yeniden hesaplanır; KDV'siz eski teklifler aynı kalır.
+    ...quoteTotals(viewing.lines || []),
+    discountTotal: 0,
   };
 
   return (
